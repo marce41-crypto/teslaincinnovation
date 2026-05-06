@@ -1,0 +1,9 @@
+{
+  "name": "Tesla Strategic Innovation",
+  "description": "The ultimate ecosystem for Tesla automotive, sustainable energy solutions, and cutting-edge financial technology. Experience the future of intelligent wealth and mobility.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone",
+    "geolocation"
+  ]
+}

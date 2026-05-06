@@ -1,0 +1,122 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Phase 3: Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) { 
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); 
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // 1. User Profiles
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.keys().hasAll(['uid', 'email', 'name', 'balance', 'ethAddress', 'createdAt']) &&
+               data.keys().size() == 6 &&
+               data.uid is string && data.uid.size() <= 128 &&
+               data.email is string && data.email.size() <= 256 &&
+               data.name is string && data.name.size() <= 128 &&
+               data.balance is number &&
+               data.ethAddress is string && data.ethAddress.size() <= 128 &&
+               data.createdAt is timestamp;
+      }
+
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(incoming()) && incoming().uid == userId;
+      allow update: if isOwner(userId) && isValidUser(incoming()) && 
+                    incoming().uid == existing().uid &&
+                    incoming().email == existing().email &&
+                    incoming().createdAt == existing().createdAt &&
+                    (
+                      // Action: Update Balance or Profile
+                      incoming().diff(existing()).affectedKeys().hasAny(['balance', 'name', 'ethAddress'])
+                    );
+    }
+
+    // 2. Transactions
+    match /transactions/{txId} {
+      function isValidTransaction(data) {
+        return data.keys().hasAll(['userId', 'type', 'amount', 'status', 'method', 'timestamp']) &&
+               data.keys().size() == 6 &&
+               data.userId is string && data.userId.size() <= 128 &&
+               data.type in ['deposit', 'withdrawal', 'buy', 'send', 'swap'] &&
+               data.amount is number &&
+               data.status in ['pending', 'completed', 'failed'] &&
+               data.method is string && data.method.size() <= 128 &&
+               data.timestamp is timestamp;
+      }
+
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid && isValidTransaction(incoming());
+      // Transactions are generally immutable in this app
+      allow update, delete: if false;
+    }
+
+    // 3. Posts
+    match /posts/{postId} {
+      function isValidPost(data) {
+        return data.keys().hasAll(['userId', 'authorName', 'authorHandle', 'content', 'likes', 'comments', 'timestamp']) &&
+               data.keys().size() == 7 &&
+               data.userId is string &&
+               data.content is string && data.content.size() <= 2000 &&
+               data.likes is int &&
+               data.comments is int &&
+               data.timestamp is timestamp;
+      }
+
+      allow read: if true; // Public feed
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid && isValidPost(incoming());
+      allow update: if isSignedIn() && (
+        // Action: Like/Comment
+        (incoming().diff(existing()).affectedKeys().hasOnly(['likes', 'comments']) && isValidPost(incoming())) ||
+        // Action: Edit
+        (isOwner(existing().userId) && incoming().diff(existing()).affectedKeys().hasOnly(['content']) && isValidPost(incoming()))
+      );
+      allow delete: if isSignedIn() && isOwner(existing().userId);
+    }
+
+    // 5. Investments
+    match /investments/{invId} {
+      function isValidInvestment(data) {
+        return data.keys().hasAll(['userId', 'planId', 'planName', 'amount', 'startDate', 'currentValue', 'dailyEarnings', 'status']) &&
+               data.keys().size() == 8 &&
+               data.userId is string &&
+               data.planId is string &&
+               data.planName is string &&
+               data.amount is number &&
+               data.startDate is timestamp &&
+               data.currentValue is number &&
+               data.dailyEarnings is number &&
+               data.status in ['active', 'completed', 'withdrawn'];
+      }
+
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && incoming().userId == request.auth.uid && isValidInvestment(incoming());
+      allow update: if isSignedIn() && isOwner(existing().userId) && isValidInvestment(incoming()) && (
+        // Action: Compound/Earnings update (System would normally do this, but if client does it, we need to allow)
+        incoming().diff(existing()).affectedKeys().hasAny(['currentValue', 'dailyEarnings', 'status'])
+      );
+    }
+  }
+}
